@@ -1,9 +1,11 @@
 import * as db from './db.js';
 import { CATEGORIES, CAT, COLORS, COLOR, STYLES, STYLE, WARMTH, GENDERS, SLOT_LABEL, DAY_NAMES, DAY_SHORT } from './data.js';
 import * as weather from './weather.js';
-import { generate, weekPlan, usageExcept, slotOf, complementSuggestions } from './engine.js';
+import { generate, weekPlan, usageExcept, slotOf, complementSuggestions, MAX_OPTIONS } from './engine.js';
+import { MATERIALS, materialOf } from './materials.js';
 import * as ai from './ai.js';
 import * as local from './local-ai.js';
+import { FITS, SHOE_TYPES, hasFit, fitOf, shoeOf, bottomWithShoes, VERDICT_ICON } from './compat.js';
 
 const autotagMode = () => LS.get('gm_autotag', 'local');
 
@@ -288,6 +290,47 @@ function openItemEditor(item, { isNew = false, progress = null } = {}) {
     const styles = chipGroup(styleBox, STYLES, draft.styles, { multi: true });
     const aiStatus = h('p', { class: 'small muted' });
 
+    // croiala (pantaloni/blugi) și tipul încălțămintei — pentru „ce merge cu ce”
+    const BOTTOMS = ['pantaloni', 'blugi', 'scurti', 'fuste', 'rochii'];
+    const fitBox = h('div', { class: 'chips' });
+    const shoeBox = h('div', { class: 'chips' });
+    const fitWrap = h('div', {}, h('label', { class: 'lbl' }, 'Croială'), fitBox);
+    const shoeWrap = h('div', {}, h('label', { class: 'lbl' }, 'Tip încălțăminte'), shoeBox);
+    const matchBox = h('div', { class: 'match' });
+    const matBox = h('div', { class: 'chips' });
+    const materials = chipGroup(matBox, [{ id: null, label: 'Nu știu' }, ...MATERIALS], draft.material || materialOf(draft) || null);
+    const fits = chipGroup(fitBox, FITS, draft.fit || (hasFit(draft.category) ? fitOf(draft) : null), { onChange: () => renderMatch() });
+    const shoeTypes = chipGroup(shoeBox, SHOE_TYPES, draft.shoeType || shoeOf(draft), { onChange: () => renderMatch() });
+    const updateKind = () => {
+      fitWrap.hidden = !hasFit(catSel.value);
+      shoeWrap.hidden = catSel.value !== 'pantofi';
+      renderMatch();
+    };
+    catSel.addEventListener('change', updateKind);
+
+    function renderMatch() {
+      const it = collect();
+      const isShoe = it.category === 'pantofi';
+      const isBottom = BOTTOMS.includes(it.category);
+      if (!isShoe && !isBottom) return matchBox.replaceChildren();
+      const others = state.items.filter((o) => o.id !== it.id && (isShoe ? BOTTOMS.includes(o.category) : o.category === 'pantofi'));
+      const head = h('label', { class: 'lbl' }, isShoe ? 'Cu ce merge din garderobă' : 'Cu ce încălțăminte merge');
+      if (!others.length) {
+        return matchBox.replaceChildren(head, h('p', { class: 'muted small' },
+          isShoe ? 'Adaugă pantaloni, fuste sau rochii ca să vezi ce se potrivește.' : 'Adaugă încălțăminte în garderobă ca să vezi ce se potrivește.'));
+      }
+      const rows = others.map((o) => ({ o, r: isShoe ? bottomWithShoes(o, it) : bottomWithShoes(it, o) }))
+        .sort((a, b) => (a.r.verdict === '?') - (b.r.verdict === '?') || b.r.score - a.r.score);
+      const selfUnknown = isShoe ? !shoeOf(it) : !fitOf(it);
+      matchBox.replaceChildren(head,
+        selfUnknown
+          ? h('p', { class: 'muted small' }, isShoe ? 'Alege mai sus tipul încălțămintei.' : 'Alege mai sus croiala pantalonilor.')
+          : h('div', { class: 'match-list' }, rows.map(({ o, r }) => h('div', { class: 'match-row ' + r.verdict },
+            h('img', { src: thumbUrl(o), alt: '' }),
+            h('div', { class: 'match-text' }, h('div', { class: 'match-name' }, itemLabel(o)), h('div', { class: 'muted small' }, r.why)),
+            h('span', { class: 'match-icon', title: r.verdict }, VERDICT_ICON[r.verdict])))));
+    }
+
     const apply = (r) => {
       nameIn.value = r.name;
       catSel.value = r.category;
@@ -295,6 +338,10 @@ function openItemEditor(item, { isNew = false, progress = null } = {}) {
       styles.set(r.styles);
       warmthIn.value = r.warmth;
       setW();
+      if (r.fit) fits.set(r.fit);
+      if (r.shoeType) shoeTypes.set(r.shoeType);
+      if (r.material) materials.set(r.material);
+      updateKind();
     };
 
     const fillLocal = async () => {
@@ -325,6 +372,9 @@ function openItemEditor(item, { isNew = false, progress = null } = {}) {
     const collect = () => ({
       ...draft, name: nameIn.value.trim(), category: catSel.value,
       colors: colors.get(), styles: styles.get(), warmth: +warmthIn.value,
+      fit: hasFit(catSel.value) ? fits.get() || null : null,
+      shoeType: catSel.value === 'pantofi' ? shoeTypes.get() || null : null,
+      material: materials.get() || null,
     });
 
     const save = async () => {
@@ -366,11 +416,15 @@ function openItemEditor(item, { isNew = false, progress = null } = {}) {
       aiStatus,
       h('label', { class: 'lbl' }, 'Nume'), nameIn,
       h('label', { class: 'lbl' }, 'Categorie'), catSel,
+      fitWrap, shoeWrap,
       h('label', { class: 'lbl' }, 'Culori (max. 3)'), colorBox,
       h('label', { class: 'lbl' }, 'Ocazii'), styleBox,
       h('label', { class: 'lbl' }, 'Cât de groasă / călduroasă'), warmthIn, warmthLbl,
+      h('label', { class: 'lbl' }, 'Material (opțional)'), matBox,
+      matchBox,
       h('div', { class: 'sheet-actions' }, actions),
     ));
+    updateKind();
     const mode = autotagMode();
     if (isNew && mode === 'local' && local.isReady()) fillLocal();
     else if (isNew && mode === 'claude' && ai.hasKey()) fillAI();
@@ -403,7 +457,7 @@ function pickItems({ multi = false, selected = [], title = 'Alege' } = {}) {
 }
 
 // ---------------------------------------------------------------- carduri outfit
-function outfitCard(o, { title, day, onRegen, onRemove } = {}) {
+function outfitCard(o, { title, day, onRegen, onRemove, onChoose, chooseLabel = 'Alege varianta asta' } = {}) {
   const tiles = o.itemIds.map(itemById).filter(Boolean).map((i) =>
     h('div', { class: 'oi' + (o.anchorIds?.includes(i.id) ? ' anchor' : '') },
       h('img', { src: thumbUrl(i), alt: itemLabel(i), loading: 'lazy' }),
@@ -434,11 +488,12 @@ function outfitCard(o, { title, day, onRegen, onRemove } = {}) {
         h('div', { class: 'outfit-title' }, o.title || title || 'Outfit'),
         day && h('div', { class: 'day-wx' }, `${weather.describe(day.code).em} ${day.tmin}°…${day.tmax}° · ploaie ${day.precip}%`)),
       h('div', { class: 'outfit-actions' },
-        onRegen && h('button', { class: 'icon-btn', title: 'Altă variantă', onclick: onRegen }, '↻'),
+        onRegen && h('button', { class: 'icon-btn', title: `Alege din ${MAX_OPTIONS} variante`, onclick: onRegen }, '↻'),
         o.itemIds.length ? heart : null,
         onRemove && h('button', { class: 'icon-btn', title: 'Șterge', onclick: onRemove }, '🗑'))),
     tiles.length ? h('div', { class: 'outfit-items' }, tiles) : h('p', { class: 'muted small' }, 'Nu am găsit piese potrivite.'),
-    o.note && h('div', { class: 'outfit-note' }, o.note));
+    o.note && h('div', { class: 'outfit-note' }, o.note),
+    onChoose && h('button', { class: 'btn primary block', style: 'margin-top:10px', onclick: onChoose }, chooseLabel));
 }
 
 // ---------------------------------------------------------------- OUTFIT
@@ -484,15 +539,15 @@ $('#genOutfitsBtn').addEventListener('click', async () => {
     let list;
     if (useAI) {
       try {
-        list = await ai.aiOutfits({ items: state.items, anchors, day, style, gender: genderLabel() });
+        list = (await ai.aiOutfits({ items: state.items, anchors, day, style, count: MAX_OPTIONS, gender: genderLabel() })).slice(0, MAX_OPTIONS);
       } catch (e) {
         out.replaceChildren(errorBox(e), h('p', { class: 'muted small' }, 'Am generat în schimb variante locale:'));
-        list = generate({ items: state.items, anchors, day, style, count: 4 });
+        list = generate({ items: state.items, anchors, day, style, count: MAX_OPTIONS });
         out.append(...list.map((o, i) => outfitCard(o, { title: `Varianta ${i + 1}` })));
         return;
       }
     } else {
-      list = generate({ items: state.items, anchors, day, style, count: 4 });
+      list = generate({ items: state.items, anchors, day, style, count: MAX_OPTIONS });
     }
     const head = h('p', { class: 'muted small' }, day ? `${dayLabel(state.outfitDay)} în ${state.city.name}: ${weather.summary(day)}` : 'Fără date meteo.');
     if (!list.length) out.replaceChildren(head, h('p', {}, 'Nu am găsit combinații. Adaugă mai multe haine (topuri, pantaloni, încălțăminte).'));
@@ -527,13 +582,81 @@ function renderWeekView() {
     return h('div', { class: 'wx-day' }, h('b', {}, DAY_SHORT[wd]), h('span', { class: 'em' }, weather.describe(d.code).em), `${d.tmin}°/${d.tmax}°`, h('div', { class: 'muted' }, `☔ ${d.precip}%`));
   }));
   if (!state.forecast.length) $('#weekStrip').append(h('p', { class: 'muted small' }, 'Prognoza nu e disponibilă (fără internet?).'));
-  weekdayChips ||= chipGroup($('#weekdayStyle'), STYLES, state.weekdayStyle, { onChange: (v) => { state.weekdayStyle = v; LS.set('gm_weekday_style', v); } });
-  weekendChips ||= chipGroup($('#weekendStyle'), STYLES, state.weekendStyle, { onChange: (v) => { state.weekendStyle = v; LS.set('gm_weekend_style', v); } });
+  weekdayChips ||= chipGroup($('#weekdayStyle'), STYLES, state.weekdayStyle, { onChange: (v) => { state.weekdayStyle = v; LS.set('gm_weekday_style', v); refreshWeek(); } });
+  weekendChips ||= chipGroup($('#weekendStyle'), STYLES, state.weekendStyle, { onChange: (v) => { state.weekendStyle = v; LS.set('gm_weekend_style', v); refreshWeek(); } });
+  $('#weekAuto').checked = weekAuto();
+  if (weekAuto()) ensureWeek();
   $('#weekAI').checked = ai.hasKey() && LS.get('gm_ai_week', false);
   $('#weekAI').disabled = !ai.hasKey();
   renderWeekPlan();
 }
 $('#weekAI').addEventListener('change', (e) => LS.set('gm_ai_week', e.target.checked));
+$('#weekAuto').addEventListener('change', (e) => { LS.set('gm_week_auto', e.target.checked); if (e.target.checked) refreshWeek(); });
+
+// ---- plan automat: mereu următoarele 7 zile, fără să apeși nimic
+const weekAuto = () => LS.get('gm_week_auto', true);
+const saveWeek = () => LS.set('gm_week', state.week);
+const sameStyle = (p, d) => p.chosen || p.style === styleFor(d);
+
+/**
+ * Completează planul pentru următoarele 7 zile. Zilele deja planificate rămân neschimbate
+ * (mai ales cele alese de tine), cu excepția celor cu haine șterse sau cu altă ocazie setată.
+ * Folosește generatorul local (gratuit). Returnează câte zile au fost generate.
+ */
+function ensureWeek({ force = false } = {}) {
+  if (!state.items.length) return 0;
+  const days = weekDays();
+  const old = force ? [] : state.week?.plan || [];
+  const keep = new Map();
+  for (const p of old) {
+    const d = days.find((x) => x.date === p.date);
+    if (!d || !p.itemIds.length || !p.itemIds.every(itemById) || !sameStyle(p, d)) continue;
+    if (p.fakeWx && !d.fake && !p.chosen) continue; // generat fără prognoză, acum avem vremea reală
+    keep.set(p.date, p);
+  }
+  const missing = days.filter((d) => !keep.has(d.date));
+  const usage = {};
+  for (const p of keep.values()) for (const id of p.itemIds) usage[id] = (usage[id] || 0) + 1;
+  const fresh = missing.length ? weekPlan({ items: state.items, days: missing, styleFor, usage }) : [];
+  for (const p of fresh) p.fakeWx = !!missing.find((d) => d.date === p.date)?.fake;
+  const plan = days.map((d) => keep.get(d.date) || fresh.find((p) => p.date === d.date));
+  state.week = { plan, days, city: state.city.name, created: state.week?.created || Date.now(), updated: Date.now() };
+  saveWeek();
+  return missing.length;
+}
+function refreshWeek() {
+  if (weekAuto()) ensureWeek();
+  renderWeekPlan();
+}
+
+// Alegere dintre maxim 5 variante pentru o zi (varianta curentă + alternative).
+function chooseForDay(p) {
+  const day = state.week.days.find((d) => d.date === p.date);
+  const wx = day && !day.fake ? day : null;
+  const usage = usageExcept(state.week.plan, p.date);
+  const shown = new Set([[...p.itemIds].sort().join('|')]);
+  const pick = (o) => {
+    Object.assign(p, o, { title: undefined, chosen: true, fakeWx: !!day?.fake });
+    saveWeek();
+    closeSheet();
+    renderWeekPlan();
+    toast('Ales ✓');
+  };
+  const draw = () => {
+    const alts = generate({ items: state.items, day: wx, style: p.style, count: MAX_OPTIONS - 1, usage, avoidKeys: shown });
+    alts.forEach((o) => shown.add([...o.itemIds].sort().join('|')));
+    const wd = new Date(p.date + 'T12:00');
+    openSheet(h('div', {},
+      h('h3', {}, `${DAY_NAMES[wd.getDay()]} · alege din ${alts.length + 1} variante`),
+      wx && h('p', { class: 'muted small' }, weather.summary(wx)),
+      outfitCard(p, { title: 'Varianta actuală', onChoose: closeSheet, chooseLabel: 'Păstrează varianta actuală' }),
+      ...alts.map((o, i) => outfitCard(o, { title: `Varianta ${i + 2}`, onChoose: () => pick(o) })),
+      alts.length
+        ? h('button', { class: 'btn block', onclick: draw }, `Alte ${MAX_OPTIONS - 1} variante`)
+        : h('p', { class: 'muted small' }, 'Nu mai am alte combinații — adaugă mai multe haine.')));
+  };
+  draw();
+}
 
 function weekDays() {
   if (state.forecast.length) return state.forecast;
@@ -553,15 +676,15 @@ $('#genWeekBtn').addEventListener('click', async () => {
   const useAI = $('#weekAI').checked && ai.hasKey();
   box.replaceChildren(loading(useAI ? 'AI planifică săptămâna…' : 'Planific săptămâna…'));
   try {
-    let plan;
     if (useAI) {
-      try { plan = await ai.aiWeek({ items: state.items, days, styleFor, gender: genderLabel() }); }
-      catch (e) { toast(e.message, 4000); plan = weekPlan({ items: state.items, days, styleFor }); }
+      try {
+        const plan = await ai.aiWeek({ items: state.items, days, styleFor, gender: genderLabel() });
+        state.week = { plan, days, city: state.city.name, created: Date.now() };
+        saveWeek();
+      } catch (e) { toast(e.message, 4000); ensureWeek({ force: true }); }
     } else {
-      plan = weekPlan({ items: state.items, days, styleFor });
+      ensureWeek({ force: true });
     }
-    state.week = { plan, days, city: state.city.name, created: Date.now() };
-    LS.set('gm_week', state.week);
     renderWeekPlan();
   } finally {
     btn.disabled = false;
@@ -573,25 +696,18 @@ function renderWeekPlan() {
   if (!state.week) return box.replaceChildren();
   const { plan, days } = state.week;
   const today = new Date().toISOString().slice(0, 10);
-  const stale = plan.length && plan[plan.length - 1].date < today;
+  const stale = !weekAuto() && plan.length && plan[plan.length - 1].date < today;
   box.replaceChildren(
     ...(stale ? [h('p', { class: 'muted small' }, 'Planul acesta e dintr-o săptămână trecută — generează unul nou.')] : []),
-    ...plan.map((p) => {
+    ...(weekAuto() ? [h('p', { class: 'muted small' }, `📅 Planul se completează automat pentru următoarele 7 zile. Apasă ↻ la o zi ca să alegi din ${MAX_OPTIONS} variante.`)] : []),
+    ...plan.filter((p) => !weekAuto() || p.date >= today).map((p) => {
       const day = days.find((d) => d.date === p.date);
       const wd = new Date(p.date + 'T12:00');
-      const title = `${DAY_NAMES[wd.getDay()]} ${wd.getDate()}.${String(wd.getMonth() + 1).padStart(2, '0')} · ${STYLE[p.style]?.label || ''}`;
+      const title = `${DAY_NAMES[wd.getDay()]} ${wd.getDate()}.${String(wd.getMonth() + 1).padStart(2, '0')} · ${STYLE[p.style]?.label || ''}${p.chosen ? ' · ales de tine' : ''}`;
       return outfitCard(p, {
         title,
         day: day && !day.fake ? day : null,
-        onRegen: () => {
-          const usage = usageExcept(plan, p.date);
-          const avoid = new Set([[...p.itemIds].sort().join('|')]);
-          const [n] = generate({ items: state.items, day, style: p.style, count: 1, usage, avoidKeys: avoid });
-          if (!n) return toast('Nu mai am alte variante');
-          Object.assign(p, n, { title: undefined });
-          LS.set('gm_week', state.week);
-          renderWeekPlan();
-        },
+        onRegen: () => chooseForDay(p),
       });
     }));
 }
@@ -656,17 +772,21 @@ function searchTerm(slot, n, style) {
   const map = {
     top: style === 'office' || style === 'elegant' ? 'camasa' : style === 'sport' ? 'tricou sport' : 'bluza',
     mid: 'pulover',
-    bottom: style === 'office' || style === 'elegant' ? 'pantaloni eleganti' : 'pantaloni',
-    shoes: cold ? 'ghete' : style === 'elegant' ? 'pantofi eleganti' : style === 'sport' ? 'adidasi' : 'sneakers',
-    outer: cold ? 'geaca de iarna' : style === 'office' ? 'sacou' : 'jacheta',
+    bottom: style === 'office' || style === 'elegant' ? 'pantaloni eleganti' : style === 'vintage' ? 'pantaloni evazati' : 'pantaloni',
+    shoes: cold ? 'ghete' : style === 'elegant' ? 'pantofi eleganti' : style === 'sport' ? 'adidasi' : style === 'vintage' ? 'mocasini' : 'sneakers',
+    outer: cold ? (style === 'vintage' ? 'palton' : 'geaca de iarna') : style === 'office' ? 'sacou' : style === 'vintage' ? 'geaca de piele' : 'jacheta',
     accessory: cold ? 'fular' : 'geanta',
     onepiece: 'rochie',
   };
   return map[slot];
 }
 
-function shopLinks(q) {
+function shopLinks(q, vintage = false) {
   const e = encodeURIComponent(q);
+  if (vintage) return h('div', { class: 'links' },
+    h('a', { href: `https://www.vinted.ro/catalog?search_text=${e}`, target: '_blank', rel: 'noopener' }, 'Vinted'),
+    h('a', { href: `https://www.olx.ro/oferte/q-${q.trim().replace(/\s+/g, '-')}/`, target: '_blank', rel: 'noopener' }, 'OLX'),
+    h('a', { href: `https://www.google.com/search?tbm=shop&q=${e}`, target: '_blank', rel: 'noopener' }, 'Google Shopping'));
   return h('div', { class: 'links' },
     h('a', { href: `https://www.google.com/search?tbm=shop&q=${e}`, target: '_blank', rel: 'noopener' }, 'Google Shopping'),
     h('a', { href: `https://www.emag.ro/search/${e}`, target: '_blank', rel: 'noopener' }, 'eMAG'),
@@ -735,14 +855,15 @@ $('#genInspoBtn').addEventListener('click', async () => {
         const color = pal[k % pal.length];
         const term = searchTerm(slot, sug.needs, style);
         const colorWord = plain(COLOR[color].label.split(' ')[0]);
-        const q = [term, gWord, colorWord].filter(Boolean).join(' ');
+        const vintage = style === 'vintage';
+        const q = [term, gWord, colorWord, vintage && 'vintage'].filter(Boolean).join(' ');
         return h('div', { class: 'product' }, h('div', {},
           h('div', { class: 'pslot' }, SLOT_LABEL[slot]),
           h('div', { class: 'pname color-chip' }, colorDot(COLOR[color]), ` ${term} · ${COLOR[color].label.toLowerCase()}`),
-          shopLinks(q)));
+          shopLinks(q, vintage)));
       })),
       descr && h('div', { class: 'links' }, h('a', {
-        href: `https://www.pinterest.com/search/pins/?q=${encodeURIComponent('outfit ' + descr)}`, target: '_blank', rel: 'noopener',
+        href: `https://www.pinterest.com/search/pins/?q=${encodeURIComponent((style === 'vintage' ? 'vintage outfit ' : 'outfit ') + descr)}`, target: '_blank', rel: 'noopener',
       }, '📌 Inspirație Pinterest')))));
   } finally {
     btn.disabled = false;
@@ -884,6 +1005,12 @@ async function loadData() {
 (async () => {
   await loadData();
   await loadWeather();
+  if (weekAuto()) {
+    const hadPlan = !!state.week;
+    const n = ensureWeek();
+    if (n && hadPlan) toast(`📅 Am pregătit outfiturile și pentru ${n === 1 ? 'ziua nouă' : n + ' zile noi'}`);
+    else if (n) toast('📅 Am pregătit outfiturile pentru următoarele 7 zile');
+  }
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

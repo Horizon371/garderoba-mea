@@ -1,6 +1,6 @@
 // Recunoaștere locală a hainelor, direct pe telefon (gratuit, offline după prima descărcare).
 // Model: CLIP (imagine -> vector) comparat cu vectorii precalculați ai etichetelor text.
-import { CLIP_MODEL, SUBTYPES, TEMPLATES, COLOR_PROMPTS, STYLE_PROMPTS, WARMTH_PROMPTS, colorPrompt } from './clip-prompts.js';
+import { CLIP_MODEL, SUBTYPES, TEMPLATES, COLOR_PROMPTS, STYLE_PROMPTS, WARMTH_PROMPTS, MATERIAL_PROMPTS, colorPrompt } from './clip-prompts.js';
 
 export const TJS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js';
 const READY_KEY = 'gm_clip_ready';
@@ -114,6 +114,14 @@ export async function tagItem(blob, onProgress) {
   if (warmProbs[0] > 0.6) warmth -= 1;
   warmth = Math.min(5, Math.max(1, warmth));
 
+  // material: din tipul piesei când e evident, altfel după poză (doar dacă modelul e destul de sigur)
+  let material = /jeans|denim/.test(sub.p) ? 'denim' : /leather/.test(sub.p) ? 'piele' : /puffer/.test(sub.p) ? 'puf' : /knit sweater/.test(sub.p) ? 'lana' : null;
+  if (!material) {
+    const mp = rank(img, MATERIAL_PROMPTS.map((m) => m.p));
+    const mi = mp.indexOf(Math.max(...mp));
+    if (mp[mi] > 0.35) material = MATERIAL_PROMPTS[mi].id;
+  }
+
   const name = `${sub.name} ${colorWord(colors[0], sub.g)}`.trim();
   return {
     name: name.charAt(0).toUpperCase() + name.slice(1),
@@ -121,6 +129,9 @@ export async function tagItem(blob, onProgress) {
     colors,
     styles: [...styles],
     warmth,
+    fit: sub.fit || null,
+    shoeType: sub.shoe || null,
+    material,
     confidence: subProbs[best],
   };
 }

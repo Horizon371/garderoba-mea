@@ -1,9 +1,9 @@
 // Service worker: aplicația pornește și fără internet (garderoba + generatorul local).
-const CACHE = 'garderoba-v2';
+const CACHE = 'garderoba-v4';
 const SHELL = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './js/app.js', './js/db.js', './js/data.js', './js/engine.js', './js/weather.js', './js/ai.js',
-  './js/local-ai.js', './js/clip-prompts.js', './clip-text-embeds.json',
+  './js/local-ai.js', './js/clip-prompts.js', './js/compat.js', './js/materials.js', './clip-text-embeds.json',
   './icons/icon-192.png', './icons/icon-512.png',
 ];
 

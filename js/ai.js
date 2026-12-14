@@ -1,6 +1,8 @@
 // Funcții AI opționale, prin Claude API (cheia utilizatorului, stocată doar local pe telefon).
 import { CATEGORIES, COLORS, STYLES, CAT, COLOR, STYLE, WARMTH } from './data.js';
 import { summary } from './weather.js';
+import { fitOf, shoeOf, FIT, SHOE, FITS, SHOE_TYPES } from './compat.js';
+import { MATERIALS, MATERIAL, materialOf } from './materials.js';
 
 const SDK_URL = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.14.0/+esm';
 const MODEL = 'claude-opus-5-5';
@@ -90,13 +92,16 @@ export async function testKey() {
 const TAG_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['nume', 'categorie', 'culori', 'stiluri', 'grosime'],
+  required: ['nume', 'categorie', 'culori', 'stiluri', 'grosime', 'croiala', 'tip_incaltaminte', 'material'],
   properties: {
     nume: { type: 'string', description: 'Nume scurt, 2-5 cuvinte, ex: "Cămașă albă de in"' },
     categorie: { type: 'string', enum: CATEGORIES.map((c) => c.id) },
     culori: { type: 'array', items: { type: 'string', enum: COLORS.map((c) => c.id) } },
     stiluri: { type: 'array', items: { type: 'string', enum: STYLES.map((s) => s.id) } },
     grosime: { type: 'integer', description: '1 = foarte subțire (vară) … 5 = foarte gros (iarnă)' },
+    croiala: { anyOf: [{ type: 'string', enum: FITS.map((f) => f.id) }, { type: 'null' }], description: 'Doar pentru pantaloni/blugi, altfel null' },
+    material: { anyOf: [{ type: 'string', enum: MATERIALS.map((m) => m.id) }, { type: 'null' }], description: 'Materialul principal, null dacă nu se vede' },
+    tip_incaltaminte: { anyOf: [{ type: 'string', enum: SHOE_TYPES.map((t) => t.id) }, { type: 'null' }], description: 'Doar pentru încălțăminte, altfel null' },
   },
 };
 
@@ -111,8 +116,11 @@ export async function tagItem(blob) {
         type: 'text',
         text: `Identifică articolul vestimentar principal din poză și etichetează-l pentru o garderobă digitală.
 Categorii: ${CATEGORIES.map((c) => `${c.id} (${c.label})`).join(', ')}.
-Culori: alege 1-3, culoarea dominantă prima. Stiluri: toate ocaziile potrivite (casual, office=birou, elegant, iesire=ieșire în oraș, sport).
-Grosime 1-5 după material și sezon. Numele în limba română.`,
+Culori: alege 1-3, culoarea dominantă prima. Stiluri: toate ocaziile potrivite (casual, office=birou, elegant, iesire=ieșire în oraș, sport, vintage=piesă vintage/retro sau cu aer de epocă).
+Grosime 1-5 după material și sezon. Numele în limba română.
+Croiala (doar pantaloni/blugi): ${FITS.map((f) => `${f.id} = ${f.label}`).join(', ')}.
+Tipul încălțămintei (doar încălțăminte): ${SHOE_TYPES.map((t) => `${t.id} = ${t.label}`).join(', ')}.
+Material: ${MATERIALS.map((m) => `${m.id} = ${m.label}`).join(', ')} (null dacă nu se poate vedea).`,
       },
     ],
   });
@@ -122,13 +130,16 @@ Grosime 1-5 după material și sezon. Numele în limba română.`,
     colors: r.culori.filter((c) => COLOR[c]).slice(0, 3),
     styles: r.stiluri.filter((s) => STYLE[s]),
     warmth: Math.min(5, Math.max(1, Math.round(r.grosime || 3))),
+    fit: FIT[r.croiala] ? r.croiala : null,
+    shoeType: SHOE[r.tip_incaltaminte] ? r.tip_incaltaminte : null,
+    material: MATERIAL[r.material] ? r.material : null,
   };
 }
 
 // ---------- 2. Outfituri din garderobă ----------
 function wardrobeText(items) {
   return items.map((i) =>
-    `${i.id} | ${i.name || CAT[i.category]?.label} | ${CAT[i.category]?.label} | culori: ${(i.colors || []).join(', ') || '?'} | stil: ${(i.styles || []).join(', ') || '?'} | grosime: ${i.warmth || 3}/5 (${WARMTH[i.warmth || 3]})`
+    `${i.id} | ${i.name || CAT[i.category]?.label} | ${CAT[i.category]?.label} | culori: ${(i.colors || []).join(', ') || '?'} | stil: ${(i.styles || []).join(', ') || '?'} | grosime: ${i.warmth || 3}/5 (${WARMTH[i.warmth || 3]})${FIT[fitOf(i)] ? ' | croială: ' + FIT[fitOf(i)].label : ''}${SHOE[shoeOf(i)] ? ' | tip: ' + SHOE[shoeOf(i)].label : ''}${MATERIAL[materialOf(i)] ? ' | material: ' + MATERIAL[materialOf(i)].label : ''}`
   ).join('\n');
 }
 
@@ -155,9 +166,9 @@ const OUTFITS_SCHEMA = {
 
 const STYLIST_SYSTEM = `Ești un stilist personal care lucrează exclusiv cu hainele din garderoba utilizatorului.
 Folosește DOAR id-uri din lista primită. Un outfit complet are: (top + jos) SAU rochie, plus încălțăminte; adaugă pulover/geacă/palton când vremea o cere, și opțional un accesoriu.
-Ține cont de temperatură, ploaie, ninsoare, vânt și de ocazie. Armonizează culorile. Scrie în limba română, concis.`;
+Ține cont de temperatură, ploaie, ninsoare, vânt și de ocazie. Armonizează culorile. Pentru stilul vintage/retro: include cel puțin o piesă marcată vintage, completată cu basic-uri, într-un look coerent de epocă (anii '60-'90). Potrivește croiala pantalonilor cu încălțămintea (ex: pantalonii largi/evazați nu se poartă cu cizme înalte; skinny merg băgați în cizme; bootcut cad peste ghete). Ca ultim criteriu (după vreme, ocazie, culori și încălțăminte), ține cont de material: in vara, lână iarna, fără piele întoarsă pe ploaie/zăpadă, fără denim pe denim decât în nuanțe diferite, mătase pentru ocazii elegante. Scrie în limba română, concis.`;
 
-export async function aiOutfits({ items, anchors, day, style, count = 4, gender }) {
+export async function aiOutfits({ items, anchors, day, style, count = 5, gender }) {
   const anchorImgs = [];
   for (const a of anchors.slice(0, 3)) if (a.img) anchorImgs.push(await imageBlock(a.img));
   const r = await structured({
@@ -261,7 +272,8 @@ ${descr}
 Ocazie: ${STYLE[style]?.label || 'oricare'}. Profil: ${gender || 'oricare'}. ${budget ? `Buget orientativ: până la ~${budget} RON pe articol.` : ''}
 Vremea (România): ${summary(day)}
 
-Creează 3 outfituri ipotetice diferite care includ articolele mele. Pentru fiecare piesă care lipsește, caută pe internet produse reale, disponibile acum în magazine online care livrează în România (ex: eMAG, Zalando.ro, Answear.ro, FashionDays, H&M, Zara, Reserved, About You, Bershka, Mango, Sinsay). Folosește doar linkuri găsite efectiv în rezultatele căutării — nu inventa URL-uri.
+Creează 3 outfituri ipotetice diferite care includ articolele mele. Pentru fiecare piesă care lipsește, caută pe internet produse reale, disponibile acum în magazine online care livrează în România (ex: eMAG, Zalando.ro, Answear.ro, FashionDays, H&M, Zara, Reserved, About You, Bershka, Mango, Sinsay). Folosește doar linkuri găsite efectiv în rezultatele căutării — nu inventa URL-uri.${style === 'vintage' ? `
+Stilul cerut e VINTAGE/retro: caută mai ales piese vintage și second-hand (ex: Vinted.ro, OLX.ro, Remix, Humana, magazine vintage online din România) și piese noi cu croieli retro.` : ''}
 
 La final, răspunde cu un singur bloc \`\`\`json cu forma:
 {"outfituri":[{"titlu":"...","explicatie":"...","produse":[{"slot":"pantofi|top|jos|geacă|pulover|accesoriu|rochie","nume":"...","magazin":"...","pret":"... RON","url":"https://..."}]}]}`,

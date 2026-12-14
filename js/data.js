@@ -63,7 +63,10 @@ export const STYLES = [
   { id: 'elegant', label: 'Elegant' },
   { id: 'iesire',  label: 'Ieșire în oraș' },
   { id: 'sport',   label: 'Sport' },
+  { id: 'vintage', label: 'Vintage / retro' },
 ];
+// Tonuri tipice look-ului vintage (anii '60-'90): pământii, muștar, bordo, denim.
+export const VINTAGE_COLORS = ['maro', 'bej', 'bordo', 'kaki', 'galben', 'portocaliu', 'verde', 'denim', 'multicolor'];
 export const STYLE = Object.fromEntries(STYLES.map((s) => [s.id, s]));
 
 export const WARMTH = ['', 'Foarte subțire', 'Subțire', 'Mediu', 'Gros', 'Foarte gros'];

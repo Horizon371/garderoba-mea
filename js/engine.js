@@ -1,7 +1,9 @@
 // Generator local de outfituri (fără internet / fără AI):
 // combină hainele pe sloturi și le punctează după vreme, ocazie și armonia culorilor.
-import { CAT, COLOR, goodPair } from './data.js';
+import { CAT, COLOR, goodPair, VINTAGE_COLORS } from './data.js';
 import { isRainy, isSnowy } from './weather.js';
+import { outfitFootwear } from './compat.js';
+import { materialScore } from './materials.js';
 
 export const slotOf = (item) => CAT[item.category]?.slot || 'accessory';
 
@@ -43,6 +45,8 @@ function itemScore(item, slot, n, style, usage) {
   const st = item.styles || [];
   if (style && st.length) {
     if (st.includes(style)) s += 2.5;
+    // look-ul vintage se completează firesc cu basic-uri neutre, deci le penalizăm puțin
+    else if (style === 'vintage') s -= (item.colors || []).every((c) => COLOR[c]?.neutral) ? 0.3 : 1;
     else s -= 1.5;
     if (style === 'sport' && (st.includes('elegant') || st.includes('office'))) s -= 2;
     if ((style === 'elegant' || style === 'office') && st.includes('sport') && !st.includes(style)) s -= 3;
@@ -78,6 +82,15 @@ function colorScore(items) {
   return s;
 }
 
+// Un outfit vintage are cel puțin o piesă vintage și tonuri de epocă.
+function vintageScore(items) {
+  const v = items.filter((i) => (i.styles || []).includes('vintage')).length;
+  let s = v ? Math.min(v, 2) * 1.5 : -2.5;
+  const tones = new Set(items.flatMap((i) => i.colors || []).filter((c) => VINTAGE_COLORS.includes(c)));
+  s += Math.min(tones.size, 2) * 0.5;
+  return s;
+}
+
 function weightedPick(list, rng) {
   // list: [{item, score}] — softmax cu temperatură moderată, ca să avem varietate.
   const ws = list.map((x) => Math.exp(x.score / 1.6));
@@ -94,7 +107,8 @@ function weightedPick(list, rng) {
  * @param usage {itemId: nrPurtări} — penalizează repetarea (pentru plan săptămânal)
  * @param avoidKeys set de combinații deja propuse (pentru „Regenerează”)
  */
-export function generate({ items, anchors = [], day = null, style = null, count = 4, usage = null, avoidKeys = null, rng = Math.random }) {
+export const MAX_OPTIONS = 5;
+export function generate({ items, anchors = [], day = null, style = null, count = MAX_OPTIONS, usage = null, avoidKeys = null, rng = Math.random }) {
   const n = needs(day);
   const anchorIds = new Set(anchors.map((a) => a.id));
   const bySlot = {};
@@ -144,16 +158,22 @@ export function generate({ items, anchors = [], day = null, style = null, count 
     }
     for (const a of anchors) score += itemScore(a, slotOf(a), n, style, null) * 0.3;
     score += colorScore(chosen) * 1.3;
+    if (style === 'vintage') score += vintageScore(chosen);
+    const fw = outfitFootwear(chosen).score;
+    score += fw * 1.8; // pantaloni + încălțăminte (ex: largi cu cizme = nu)
+    score += materialScore(chosen, n, style).score * 0.6; // ultimul criteriu: materialul (greutate mică)
     score -= missing.length * 3;
 
     const key = chosen.map((i) => i.id).sort().join('|');
     if (avoidKeys?.has(key)) continue;
     if (!candidates.has(key) || candidates.get(key).score < score) {
-      candidates.set(key, { key, items: chosen, missing: [...new Set(missing)], score });
+      candidates.set(key, { key, items: chosen, missing: [...new Set(missing)], score, fw });
     }
   }
 
-  const sorted = [...candidates.values()].sort((a, b) => b.score - a.score);
+  let sorted = [...candidates.values()].sort((a, b) => b.score - a.score);
+  // nu propunem combinații pantaloni+încălțăminte de evitat dacă există alternative
+  if (sorted.some((c) => c.fw >= 0)) sorted = sorted.filter((c) => c.fw >= 0);
   const picked = [];
   const overlap = (a, b) => a.items.filter((i) => !anchorIds.has(i.id) && b.items.some((j) => j.id === i.id)).length;
   for (const strict of [true, false]) {
@@ -169,7 +189,7 @@ export function generate({ items, anchors = [], day = null, style = null, count 
     itemIds: orderIds(c.items),
     anchorIds: [...anchorIds],
     missing: c.missing,
-    note: explain(c.items, c.missing, n, day),
+    note: explain(c.items, c.missing, n, day, style),
     style,
   }));
 }
@@ -179,12 +199,16 @@ function orderIds(items) {
   return [...items].sort((a, b) => SLOT_ORDER.indexOf(slotOf(a)) - SLOT_ORDER.indexOf(slotOf(b))).map((i) => i.id);
 }
 
-function explain(items, missing, n, day) {
+function explain(items, missing, n, day, style) {
   const parts = [];
   const { acc } = accentsOf(items);
   if (acc.length === 0) parts.push('Paletă neutră, ușor de purtat.');
   else if (acc.length === 1) parts.push(`Un singur accent de culoare (${COLOR[acc[0]].label.toLowerCase()}), restul neutru.`);
   else parts.push(`Combinație de culori: ${acc.map((c) => COLOR[c].label.toLowerCase()).join(' + ')}.`);
+  const fw = outfitFootwear(items).tip;
+  if (fw) parts.push(fw);
+  const mt = materialScore(items, n, style).tip;
+  if (mt) parts.push(mt);
   if (day) {
     if (n.rain) parts.push('☔ Șanse de ploaie: ia umbrela, evită piele întoarsă.');
     if (n.snow) parts.push('❄️ Ninge: încălțăminte impermeabilă.');
@@ -195,8 +219,9 @@ function explain(items, missing, n, day) {
   return parts.join(' ');
 }
 
-export function weekPlan({ items, days, styleFor }) {
-  const usage = {};
+/** Plan pe zile. `usage` = ce s-a purtat deja în zilele păstrate (ca să nu repetăm). */
+export function weekPlan({ items, days, styleFor, usage = {} }) {
+  usage = { ...usage };
   return days.map((day) => {
     const [o] = generate({ items, day, style: styleFor(day), count: 1, usage });
     const outfit = o || { itemIds: [], anchorIds: [], missing: ['top', 'bottom', 'shoes'], note: '' };
@@ -227,7 +252,9 @@ export function complementSuggestions(givenSlots, givenColors, day, style) {
 
   const accents = givenColors.filter((c) => COLOR[c] && !COLOR[c].neutral);
   // variante de palete
-  const palettes = accents.length
+  const palettes = style === 'vintage'
+    ? [['maro', 'bej'], ['bordo', 'bej'], ['galben', 'maro'], ['denim', 'alb']]
+    : accents.length
     ? [['alb', 'bej'], ['negru', 'gri'], ['bleumarin', 'alb'], ['maro', 'bej']]
     : [['alb', 'negru'], ['bej', 'maro'], ['bleumarin', 'alb'], ['gri', 'negru']];
   return { want, palettes, needs: n, style };

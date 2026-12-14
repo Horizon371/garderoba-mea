@@ -67,9 +67,12 @@
         <label class="lbl">Ocazie în weekend</label>
         <div class="chips" id="weekendStyle"></div>
         <div class="row">
-          <label class="switch"><input type="checkbox" id="weekAI"><span></span> Folosește AI (Claude)</label>
+          <label class="switch"><input type="checkbox" id="weekAuto"><span></span> Pregătește automat următoarele 7 zile</label>
         </div>
-        <button class="btn primary block" id="genWeekBtn">Generează săptămâna</button>
+        <div class="row">
+          <label class="switch"><input type="checkbox" id="weekAI"><span></span> Folosește AI (Claude) la regenerare</label>
+        </div>
+        <button class="btn primary block" id="genWeekBtn">Regenerează toată săptămâna</button>
       </div>
       <div id="weekResults"></div>
     </section>
