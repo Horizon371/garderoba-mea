@@ -42,19 +42,107 @@ function toast(msg, ms = 2600) {
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
 
-function openSheet(content) {
+let sheetOnDismiss = null;
+/** onDismiss: apelat când utilizatorul închide foaia (glisare în jos / atingere în afara ei), nu la închiderea din cod. */
+function openSheet(content, { onDismiss = null } = {}) {
   const body = $('#sheetBody');
   body.replaceChildren(content);
+  sheetOnDismiss = onDismiss;
   $('#sheet').hidden = false;
   $('#sheetBackdrop').hidden = false;
   $('#sheet').scrollTop = 0;
+  document.documentElement.classList.add('sheet-open');
+  pushSheetEntry();
 }
-function closeSheet() {
+/** fromHistory: foaia e închisă de butonul Înapoi (intrarea din istoric a dispărut deja). */
+function closeSheet(fromHistory = false) {
+  if ($('#sheet').hidden) return;
+  if (!fromHistory) popSheetEntry();
+  sheetOnDismiss = null;
   $('#sheet').hidden = true;
   $('#sheetBackdrop').hidden = true;
   $('#sheetBody').replaceChildren();
+  document.documentElement.classList.remove('sheet-open');
 }
-$('#sheetBackdrop').addEventListener('click', closeSheet);
+function dismissSheet(fromHistory = false) {
+  const cb = sheetOnDismiss;
+  closeSheet(fromHistory);
+  cb?.();
+}
+
+// ---- butonul Înapoi (Android)
+// Istoric: [Garderobă] → [alt tab] → [fereastră deschisă]. Înapoi închide fereastra, apoi duce la Garderobă,
+// iar din Garderobă iese din aplicație.
+let pendingBacks = 0;   // history.back() făcute din cod, încă neprocesate
+let deferredTab = null; // schimbare de tab cerută în timp ce așteptam un back
+const hs = () => history.state || {};
+let currentView = 'wardrobe';
+
+function pushSheetEntry() {
+  if (pendingBacks === 0 && !hs().sheet) history.pushState({ view: currentView, sheet: true }, '');
+}
+function popSheetEntry() {
+  if (pendingBacks === 0 && hs().sheet) { pendingBacks++; history.back(); }
+}
+function syncTabHistory(view) {
+  if (pendingBacks > 0 || hs().sheet) { deferredTab = view; return; }
+  if (view === 'wardrobe') {
+    if (!hs().base) { pendingBacks++; history.back(); }
+  } else if (hs().base) history.pushState({ view }, '');
+  else history.replaceState({ view }, '');
+}
+window.addEventListener('popstate', () => {
+  if (pendingBacks > 0) {
+    if (--pendingBacks > 0) return;
+    if (deferredTab) { const v = deferredTab; deferredTab = null; syncTabHistory(v); }
+    if (!$('#sheet').hidden) pushSheetEntry();
+    return;
+  }
+  if (!$('#sheet').hidden) { dismissSheet(true); return; }
+  show(hs().view || 'wardrobe', { fromHistory: true });
+});
+history.replaceState({ view: 'wardrobe', base: true }, '');
+$('#sheetBackdrop').addEventListener('click', dismissSheet);
+
+// Glisare în jos pe foaie = închidere (în loc de „pull to refresh” al browserului).
+(() => {
+  const sheet = $('#sheet');
+  let y0 = null, dy = 0, t0 = 0, dragging = false;
+  sheet.addEventListener('touchstart', (e) => {
+    y0 = null;
+    if (e.touches.length !== 1 || sheet.scrollTop > 0 || e.target.closest('input[type=range]')) return;
+    y0 = e.touches[0].clientY; dy = 0; t0 = Date.now(); dragging = false;
+  }, { passive: true });
+  sheet.addEventListener('touchmove', (e) => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (!dragging) {
+      if (dy < -6) { y0 = null; return; } // derulare normală în sus
+      if (dy < 8) return;
+      dragging = true;
+      sheet.style.transition = 'none';
+    }
+    e.preventDefault(); // fără derulare și fără reîncărcarea paginii
+    sheet.style.transform = `translateY(${Math.max(0, dy)}px)`;
+  }, { passive: false });
+  const end = () => {
+    if (y0 == null) return;
+    y0 = null;
+    if (!dragging) return;
+    dragging = false;
+    const fast = dy > 50 && Date.now() - t0 < 250;
+    sheet.style.transition = 'transform .18s ease';
+    if (fast || dy > Math.min(140, sheet.offsetHeight * 0.25)) {
+      sheet.style.transform = 'translateY(100%)';
+      setTimeout(() => { dismissSheet(); sheet.style.transform = ''; sheet.style.transition = ''; }, 170);
+    } else {
+      sheet.style.transform = '';
+      setTimeout(() => { sheet.style.transition = ''; }, 200);
+    }
+  };
+  sheet.addEventListener('touchend', end);
+  sheet.addEventListener('touchcancel', end);
+})();
 
 const loading = (text) => h('div', { class: 'loading' }, h('div', { class: 'spinner' }), text);
 const errorBox = (e) => h('div', { class: 'error' }, '⚠️ ' + (e?.message || e));
@@ -183,7 +271,9 @@ function guessColors(src) {
 
 // ---------------------------------------------------------------- navigare
 const views = ['wardrobe', 'outfit', 'week', 'inspo', 'settings'];
-function show(view) {
+function show(view, { fromHistory = false } = {}) {
+  currentView = view;
+  if (!fromHistory) syncTabHistory(view);
   for (const v of views) $('#view-' + v).hidden = v !== view;
   document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   window.scrollTo(0, 0);
@@ -232,13 +322,55 @@ function renderWardrobe() {
 
   const list = state.items.filter((i) => state.filter === 'all' || i.category === state.filter);
   $('#wardrobeEmpty').hidden = state.items.length > 0;
-  $('#itemGrid').replaceChildren(...list.map((i) => itemTile(i, () => openItemEditor(i))));
+  $('#itemGrid').replaceChildren(...list.map((i) => itemTile(i, () => openItemEditor(i), false, () => confirmDelete(i))));
 }
 
-function itemTile(item, onclick, selected = false) {
-  return h('button', { class: 'item-tile' + (selected ? ' selected' : ''), onclick, type: 'button' },
-    h('img', { src: thumbUrl(item), alt: itemLabel(item), loading: 'lazy' }),
+function itemTile(item, onclick, selected = false, onLongPress = null) {
+  const tile = h('button', { class: 'item-tile' + (selected ? ' selected' : ''), onclick, type: 'button' },
+    h('img', { src: thumbUrl(item), alt: itemLabel(item), loading: 'lazy', draggable: 'false' }),
     h('div', { class: 'cap' }, itemLabel(item)));
+  if (onLongPress) addLongPress(tile, onLongPress);
+  return tile;
+}
+
+// Apăsare lungă (~0,5 s) fără să miști degetul; anulează click-ul care urmează.
+function addLongPress(el, handler, ms = 500) {
+  let timer = null, fired = false, x0 = 0, y0 = 0;
+  const cancel = () => { clearTimeout(timer); timer = null; el.classList.remove('pressing'); };
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    fired = false; x0 = e.clientX; y0 = e.clientY;
+    el.classList.add('pressing');
+    timer = setTimeout(() => {
+      timer = null; fired = true;
+      el.classList.remove('pressing');
+      navigator.vibrate?.(30);
+      handler();
+    }, ms);
+  });
+  el.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) cancel(); });
+  el.addEventListener('pointerup', cancel);
+  el.addEventListener('pointercancel', cancel); // derulare
+  el.addEventListener('pointerleave', cancel);
+  el.addEventListener('contextmenu', (e) => e.preventDefault()); // fără meniul „Salvează imaginea” al Android
+  el.addEventListener('click', (e) => { if (fired) { e.preventDefault(); e.stopImmediatePropagation(); fired = false; } }, true);
+}
+
+async function deleteItem(item) {
+  await db.del('items', item.id);
+  state.items = state.items.filter((x) => x.id !== item.id);
+  forgetUrl(item.id);
+  renderWardrobe();
+}
+
+function confirmDelete(item) {
+  openSheet(h('div', {},
+    h('div', { class: 'del-confirm' },
+      h('img', { src: thumbUrl(item), alt: '' }),
+      h('div', {}, h('h3', {}, 'Ștergi articolul?'), h('p', { class: 'muted small' }, itemLabel(item)))),
+    h('div', { class: 'sheet-actions' },
+      h('button', { class: 'btn ghost', onclick: closeSheet }, 'Renunță'),
+      h('button', { class: 'btn danger-solid', onclick: async () => { closeSheet(); await deleteItem(item); toast('Șters din garderobă'); } }, 'Șterge'))));
 }
 
 $('#addBtn').addEventListener('click', () => {
@@ -393,10 +525,7 @@ function openItemEditor(item, { isNew = false, progress = null } = {}) {
          h('button', { class: 'btn primary', onclick: save }, 'Salvează')]
       : [h('button', { class: 'btn danger', onclick: async () => {
             if (!confirm('Ștergi acest articol din garderobă?')) return;
-            await db.del('items', item.id);
-            state.items = state.items.filter((x) => x.id !== item.id);
-            forgetUrl(item.id);
-            renderWardrobe();
+            await deleteItem(item);
             finish('deleted');
           } }, 'Șterge'),
          h('button', { class: 'btn', onclick: async () => {
@@ -423,7 +552,7 @@ function openItemEditor(item, { isNew = false, progress = null } = {}) {
       h('label', { class: 'lbl' }, 'Material (opțional)'), matBox,
       matchBox,
       h('div', { class: 'sheet-actions' }, actions),
-    ));
+    ), { onDismiss: () => { URL.revokeObjectURL(photoUrl); resolve('skip'); } });
     updateKind();
     const mode = autotagMode();
     if (isNew && mode === 'local' && local.isReady()) fillLocal();
@@ -452,7 +581,8 @@ function pickItems({ multi = false, selected = [], title = 'Alege' } = {}) {
     openSheet(h('div', {},
       h('h3', {}, title), chips, h('div', { style: 'height:10px' }), grid,
       multi && h('div', { class: 'sheet-actions' },
-        h('button', { class: 'btn primary', onclick: () => { closeSheet(); resolve([...sel]); } }, 'Gata'))));
+        h('button', { class: 'btn primary', onclick: () => { closeSheet(); resolve([...sel]); } }, 'Gata'))),
+    { onDismiss: () => resolve(null) });
   });
 }
 

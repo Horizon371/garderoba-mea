@@ -236,3 +236,17 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .match-name { font-weight: 600; font-size: 14px; }
 .match-icon { font-size: 20px; flex: none; }
 .match-row.nu { opacity: .75; }
+
+/* Apăsare lungă pe o haină = ștergere */
+.item-tile { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; transition: transform .15s; }
+.item-tile img { -webkit-user-drag: none; pointer-events: none; }
+.item-tile.pressing { transform: scale(.94); }
+.btn.danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; }
+.del-confirm { display: flex; gap: 14px; align-items: center; margin-bottom: 8px; }
+.del-confirm img { width: 72px; height: 72px; object-fit: cover; border-radius: 12px; }
+.del-confirm h3 { margin: 0 0 4px; }
+
+/* Foaia de jos: glisarea nu mai declanșează reîncărcarea paginii */
+.sheet { overscroll-behavior: contain; touch-action: pan-y; }
+html.sheet-open, html.sheet-open body { overscroll-behavior-y: none; overflow: hidden; }
+.sheet-handle { cursor: grab; }
