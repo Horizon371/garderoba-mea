@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><title>Generează vectori CLIP</title>
+<body style="font-family:system-ui;padding:16px">
+<p>Rulează doar dacă ai modificat <code>js/clip-prompts.js</code>. Descarcă modelul text (~250 MB), calculează vectorii
+și salvează <code>clip-text-embeds.json</code>; pune fișierul în rădăcina aplicației.</p>
+<button id="go">Generează</button> <span id="st"></span>
+<script type="module">
+import { CLIP_MODEL, allTexts } from '../js/clip-prompts.js';
+import { TJS_URL } from '../js/local-ai.js';
+document.getElementById('go').onclick = async () => {
+  const st = document.getElementById('st');
+  st.textContent = 'Lucrez…';
+  const T = await import(TJS_URL);
+  const tok = await T.AutoTokenizer.from_pretrained(CLIP_MODEL);
+  const model = await T.CLIPTextModelWithProjection.from_pretrained(CLIP_MODEL, { dtype: 'fp32', device: 'wasm' });
+  const texts = allTexts();
+  const { text_embeds } = await model(tok(texts, { padding: true, truncation: true }));
+  const b = new Uint8Array(new Float32Array(text_embeds.data).buffer);
+  let bin = ''; for (let i = 0; i < b.length; i++) bin += String.fromCharCode(b[i]);
+  const json = JSON.stringify({ model: CLIP_MODEL, dim: text_embeds.dims[1], texts, data: btoa(bin) });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  a.download = 'clip-text-embeds.json'; a.click();
+  st.textContent = `Gata: ${texts.length} etichete.`;
+};
+</script>

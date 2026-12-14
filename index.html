@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Garderoba Mea</title>
+  <meta name="description" content="Garderoba ta digitală: outfituri din hainele tale, adaptate vremii din România.">
+  <meta name="theme-color" content="#6b4eff">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Garderoba Mea</div>
+    <button class="weather-chip" id="weatherChip" title="Vremea">…</button>
+  </header>
+
+  <main id="main">
+    <!-- GARDEROBĂ -->
+    <section class="view" id="view-wardrobe">
+      <div class="chips scroll-x" id="catFilter"></div>
+      <div class="empty" id="wardrobeEmpty" hidden>
+        <div class="empty-emoji">🧺</div>
+        <p>Garderoba e goală.</p>
+        <p class="muted">Apasă <b>+</b> ca să fotografiezi sau să încarci haine.</p>
+      </div>
+      <div class="grid" id="itemGrid"></div>
+      <button class="fab" id="addBtn" aria-label="Adaugă haine">+</button>
+      <input type="file" id="fileInput" accept="image/*" multiple hidden>
+      <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
+    </section>
+
+    <!-- OUTFIT -->
+    <section class="view" id="view-outfit" hidden>
+      <div class="seg" id="outfitSeg">
+        <button data-seg="gen" class="active">Generează</button>
+        <button data-seg="saved">Salvate</button>
+      </div>
+      <div id="outfitGen">
+        <div class="card">
+          <label class="lbl">Articolul pe care vrei să-l porți</label>
+          <div class="picked" id="anchorPicked"></div>
+          <button class="btn ghost" id="pickAnchorBtn">Alege din garderobă</button>
+          <label class="lbl">Ocazie</label>
+          <div class="chips" id="outfitStyle"></div>
+          <label class="lbl">Pentru</label>
+          <div class="chips" id="outfitDay"></div>
+          <div class="row">
+            <label class="switch"><input type="checkbox" id="outfitAI"><span></span> Folosește AI (Claude)</label>
+          </div>
+          <button class="btn primary block" id="genOutfitsBtn">Generează outfituri</button>
+        </div>
+        <div id="outfitResults"></div>
+      </div>
+      <div id="outfitSaved" hidden></div>
+    </section>
+
+    <!-- SĂPTĂMÂNĂ -->
+    <section class="view" id="view-week" hidden>
+      <div class="card">
+        <label class="lbl">Prognoza pe 7 zile · <span id="weekCity"></span></label>
+        <div class="week-strip scroll-x" id="weekStrip"></div>
+        <label class="lbl">Ocazie în zilele lucrătoare</label>
+        <div class="chips" id="weekdayStyle"></div>
+        <label class="lbl">Ocazie în weekend</label>
+        <div class="chips" id="weekendStyle"></div>
+        <div class="row">
+          <label class="switch"><input type="checkbox" id="weekAI"><span></span> Folosește AI (Claude)</label>
+        </div>
+        <button class="btn primary block" id="genWeekBtn">Generează săptămâna</button>
+      </div>
+      <div id="weekResults"></div>
+    </section>
+
+    <!-- INTERNET -->
+    <section class="view" id="view-inspo" hidden>
+      <div class="card">
+        <p class="muted small">Pornește de la unul sau mai multe articole, iar aplicația completează outfitul cu produse găsite online (magazine din România).</p>
+        <label class="lbl">Articolele tale</label>
+        <div class="picked" id="inspoPicked"></div>
+        <div class="row wrap">
+          <button class="btn ghost" id="inspoFromWardrobe">Din garderobă</button>
+          <button class="btn ghost" id="inspoPhotoBtn">Poză nouă</button>
+          <input type="file" id="inspoPhotoInput" accept="image/*" hidden>
+        </div>
+        <label class="lbl" for="inspoText">…sau descrie articolul</label>
+        <input class="input" id="inspoText" placeholder="ex: fustă plisată verde smarald, midi">
+        <label class="lbl">Ocazie</label>
+        <div class="chips" id="inspoStyle"></div>
+        <label class="lbl">Pentru</label>
+        <div class="chips" id="inspoDay"></div>
+        <button class="btn primary block" id="genInspoBtn">Găsește outfituri online</button>
+        <p class="muted small" id="inspoHint"></p>
+      </div>
+      <div id="inspoResults"></div>
+    </section>
+
+    <!-- SETĂRI -->
+    <section class="view" id="view-settings" hidden>
+      <div class="card">
+        <h3>Localitate (pentru vreme)</h3>
+        <p class="muted small" id="cityNow"></p>
+        <div class="row">
+          <input class="input" id="citySearch" placeholder="Caută oraș din România…">
+          <button class="btn" id="citySearchBtn">Caută</button>
+        </div>
+        <div id="cityResults"></div>
+        <button class="btn ghost" id="geoBtn">📍 Folosește locația mea</button>
+      </div>
+      <div class="card">
+        <h3>Profil</h3>
+        <label class="lbl">Caut haine pentru</label>
+        <div class="chips" id="genderChips"></div>
+        <label class="lbl" for="budgetInput">Buget orientativ pe articol (RON, opțional)</label>
+        <input class="input" id="budgetInput" type="number" inputmode="numeric" placeholder="ex: 300">
+      </div>
+      <div class="card">
+        <h3>Recunoaștere automată a pozelor</h3>
+        <p class="muted small">Când adaugi o haină, aplicația completează singură numele, categoria, culorile, ocaziile și grosimea.</p>
+        <div class="chips" id="autotagChips"></div>
+        <p class="muted small" id="localModelInfo"></p>
+        <button class="btn" id="localModelBtn" hidden>Descarcă modelul acum</button>
+        <p class="small" id="localModelStatus"></p>
+      </div>
+      <div class="card">
+        <h3>AI (Claude) — opțional</h3>
+        <p class="muted small">Fără cheie, aplicația generează outfituri cu reguli locale (culori, vreme, ocazie) și îți dă linkuri de căutare. Cu o cheie API Anthropic primești: etichetare automată a pozelor, outfituri mai inteligente și produse reale găsite pe internet. Cheia rămâne doar pe acest telefon.</p>
+        <input class="input" id="apiKeyInput" type="password" autocomplete="off" placeholder="sk-ant-…">
+        <div class="row">
+          <button class="btn" id="saveKeyBtn">Salvează cheia</button>
+          <button class="btn ghost" id="testKeyBtn">Testează</button>
+        </div>
+        <p class="small" id="keyStatus"></p>
+      </div>
+      <div class="card">
+        <h3>Backup</h3>
+        <p class="muted small">Pozele sunt salvate doar pe acest dispozitiv. Fă din când în când un backup.</p>
+        <div class="row wrap">
+          <button class="btn" id="exportBtn">Exportă garderoba</button>
+          <button class="btn ghost" id="importBtn">Importă</button>
+          <input type="file" id="importInput" accept="application/json,.json" hidden>
+        </div>
+        <p class="muted small" id="statsLine"></p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button data-view="wardrobe" class="active"><span>🧺</span>Garderobă</button>
+    <button data-view="outfit"><span>✨</span>Outfit</button>
+    <button data-view="week"><span>📅</span>Săptămână</button>
+    <button data-view="inspo"><span>🛍️</span>Internet</button>
+    <button data-view="settings"><span>⚙️</span>Setări</button>
+  </nav>
+
+  <!-- Bottom sheet -->
+  <div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
+  <div class="sheet" id="sheet" hidden>
+    <div class="sheet-handle"></div>
+    <div id="sheetBody"></div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
